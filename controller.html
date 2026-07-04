@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScriptureFlow — Controller</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Cinzel:wght@600;800&family=Crimson+Pro:wght@400;600&family=EB+Garamond:wght@400;600&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+<style>
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(180, 140, 40, 0.25); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(49, 46, 129, 0.4); }
+
+  .checkered-grid {
+    background-color: #0b0f19 !important;
+    background-image:
+      linear-gradient(45deg, #131a2b 25%, transparent 25%),
+      linear-gradient(-45deg, #131a2b 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #131a2b 75%),
+      linear-gradient(-45deg, transparent 75%, #131a2b 75%) !important;
+    background-size: 12px 12px !important;
+    background-position: 0 0, 0 6px, 6px -6px, -6px 0px !important;
+  }
+
+  .designer-input { background: #fff; border: 1px solid rgba(49, 46, 129, 0.12); transition: all .2s ease; }
+  .designer-input:focus { outline: none; border-color: #b8860b; box-shadow: 0 0 0 3px rgba(184,134,11,0.15); }
+
+  input[type="range"] { appearance: none; -webkit-appearance: none; height: 4px; background: rgba(49,46,129,0.12); border-radius: 99px; outline: none; }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px; background: #312e81; border-radius: 50%;
+    cursor: pointer; box-shadow: 0 2px 4px rgba(49,46,129,0.3); transition: all .2s ease;
+  }
+  input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.25); background: #b8860b; }
+
+  /* Wax-seal reference badge — the one signature element */
+  .seal {
+    width: 46px; height: 46px; border-radius: 50%;
+    background: radial-gradient(circle at 32% 28%, #d4a72c 0%, #b8860b 45%, #8a6508 100%);
+    box-shadow: inset 0 2px 4px rgba(255,255,255,0.35), inset 0 -3px 6px rgba(0,0,0,0.35), 0 2px 6px rgba(0,0,0,0.25);
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Cinzel', serif; color: #2a1e05; font-weight: 800; font-size: 15px;
+    flex-shrink: 0;
+  }
+
+  @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .toast { animation: toastIn .2s ease-out; }
+</style>
+</head>
+<body class="bg-[#FAF9F3] text-slate-800 font-['Inter'] h-screen w-screen overflow-hidden flex flex-col select-none">
+
+  <!-- Blocking config error screen -->
+  <div id="configErrorScreen" class="hidden fixed inset-0 bg-slate-950 z-[100] flex items-center justify-center p-6">
+    <div class="max-w-lg w-full bg-white rounded-3xl shadow-2xl p-8 border border-amber-200 space-y-4">
+      <h1 class="text-xl font-bold text-amber-700">Firebase not configured</h1>
+      <p id="configErrorMessage" class="text-sm text-slate-600 leading-relaxed"></p>
+      <p class="text-xs text-slate-400">Open this file, find <code class="bg-slate-100 px-1 py-0.5 rounded text-amber-700 font-mono">firebaseConfig</code> near the top of the script, and fill in your real Firebase project values. The same config (and the same <code class="bg-slate-100 px-1 py-0.5 rounded text-amber-700 font-mono">APP_ID</code>) must also be set in <code class="bg-slate-100 px-1 py-0.5 rounded text-amber-700 font-mono">output.html</code>.</p>
+    </div>
+  </div>
+
+  <!-- Connection status strip -->
+  <div id="connStrip" class="w-full px-4 py-1.5 text-[10px] font-bold flex items-center justify-between bg-amber-50 text-amber-700 border-b border-amber-200 shrink-0">
+    <span id="connStripText">Connecting to Firestore…</span>
+    <span id="connStripVersion"></span>
+  </div>
+
+  <div id="operatorView" class="flex-1 w-full flex flex-col md:flex-row bg-[#FAF9F3] min-h-0">
+
+    <!-- Left sidebar: Favorites / Recent / Queue / Scripture -->
+    <aside class="w-full md:w-80 bg-white border-r border-amber-100 flex flex-col shrink-0 h-full">
+      <div class="p-4 border-b border-amber-100 flex items-center gap-1.5 bg-gradient-to-r from-white to-[#FAF9F3]">
+        <span class="w-2.5 h-2.5 rounded-full bg-indigo-800 animate-pulse"></span>
+        <span class="text-[11px] font-bold tracking-widest text-slate-500 uppercase">Library</span>
+      </div>
+
+      <div class="flex border-b border-amber-100 shrink-0">
+        <button data-tab="queue" onclick="switchLibraryTab('queue')" class="lib-tab flex-1 text-[10px] font-bold uppercase tracking-wider py-2.5 text-indigo-900 border-b-2 border-indigo-800">Queue</button>
+        <button data-tab="scripture" onclick="switchLibraryTab('scripture')" class="lib-tab flex-1 text-[10px] font-bold uppercase tracking-wider py-2.5 text-slate-400 border-b-2 border-transparent">Scripture</button>
+        <button data-tab="favorites" onclick="switchLibraryTab('favorites')" class="lib-tab flex-1 text-[10px] font-bold uppercase tracking-wider py-2.5 text-slate-400 border-b-2 border-transparent">Favorites</button>
+        <button data-tab="recent" onclick="switchLibraryTab('recent')" class="lib-tab flex-1 text-[10px] font-bold uppercase tracking-wider py-2.5 text-slate-400 border-b-2 border-transparent">Recent</button>
+      </div>
+
+      <!-- Queue Panel -->
+      <div id="libQueue" class="lib-panel flex-1 overflow-y-auto p-3 space-y-2"></div>
+
+      <!-- Scripture Panel (NEW) -->
+      <div id="libScripture" class="lib-panel hidden flex-1 overflow-y-auto flex flex-col p-3 space-y-3">
+        <!-- Language Selector -->
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Language</label>
+          <select id="bibleLanguage" onchange="updateBibleTranslations()" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer font-medium">
+            <option value="english">English</option>
+            <option value="telugu">Telugu</option>
+          </select>
+        </div>
+
+        <!-- Translation Selector -->
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Translation</label>
+          <select id="bibleTranslation" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer font-medium">
+            <option value="kjv">KJV</option>
+            <option value="niv">NIV</option>
+            <option value="nkjv">NKJV</option>
+            <option value="esv">ESV</option>
+          </select>
+        </div>
+
+        <!-- Reference Input -->
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Reference</label>
+          <input id="bibleReference" type="text" placeholder="e.g. John 3:16, Romans 8:28-39" 
+            class="w-full text-xs designer-input p-2.5 rounded-xl font-medium" autocomplete="off">
+        </div>
+
+        <!-- Search Button -->
+        <button onclick="searchBibleReference()" class="w-full bg-indigo-900 hover:bg-indigo-800 text-white px-3 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95">
+          Search Reference
+        </button>
+
+        <!-- Search Results -->
+        <div id="bibleSearchResults" class="flex-1 overflow-y-auto space-y-2 border-t border-amber-100 pt-3">
+          <p class="text-xs text-slate-400 text-center py-4">Enter a Bible reference to search.</p>
+        </div>
+
+        <!-- Add to Presentation Button -->
+        <button id="bibleAddBtn" onclick="addBibleToPresentation()" disabled class="w-full bg-amber-600 hover:bg-amber-500 disabled:bg-slate-300 disabled:cursor-not-allowed text-white px-3 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95">
+          + Add to Presentation
+        </button>
+      </div>
+
+      <!-- Favorites Panel -->
+      <div id="libFavorites" class="lib-panel hidden flex-1 overflow-y-auto p-3 space-y-2"></div>
+
+      <!-- Recent Panel -->
+      <div id="libRecent" class="lib-panel hidden flex-1 overflow-y-auto p-3 space-y-2"></div>
+
+      <div class="p-4 border-t border-amber-100 bg-amber-50/30 text-xs">
+        <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">OBS Browser Source File</span>
+        <p class="text-[10px] text-slate-500 leading-relaxed">Point OBS at your hosted <code class="bg-white px-1 py-0.5 rounded border border-amber-100">output.html</code> — not this controller page.</p>
+      </div>
+    </aside>
+
+    <!-- Center panel -->
+    <main class="flex-1 flex flex-col h-full border-r border-amber-100 bg-[#FAF9F3] min-h-0">
+
+      <header class="p-4 border-b border-amber-100 bg-white flex flex-col gap-3 shrink-0">
+        <div class="flex items-center gap-3">
+          <div class="seal" id="sealBadge">✝</div>
+          <div class="flex-1 min-w-0">
+            <span id="activeRefHeader" class="text-xs font-bold text-indigo-800 uppercase tracking-wider block">No Passage Live</span>
+            <h2 id="activeRefTitle" class="text-lg font-extrabold text-slate-900 tracking-tight truncate">Search a reference or keyword to begin</h2>
+          </div>
+          <button onclick="clearLiveOutput()" id="btnBlackout" class="bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all active:scale-95 shrink-0">Blackout</button>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2">
+          <div class="relative flex-1">
+            <input id="searchInput" type="text" placeholder="John 3:16 · Psalm 23 · Romans 8:28-39 · or a keyword like 'shepherd'"
+              class="w-full text-sm designer-input rounded-xl px-4 py-2.5 font-medium" autocomplete="off">
+          </div>
+          <select id="translationSelect" class="text-xs designer-input rounded-xl px-3 py-2.5 font-bold uppercase tracking-wide cursor-pointer"></select>
+          <button onclick="runSearch()" class="bg-indigo-900 hover:bg-indigo-800 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95">Search</button>
+        </div>
+        <p id="searchStatus" class="text-[11px] text-slate-400 min-h-[14px]"></p>
+      </header>
+
+      <div class="flex-1 overflow-y-auto p-6 space-y-4">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-1.5 bg-white border border-amber-100 rounded-xl p-1">
+            <button data-mode="single" onclick="setDisplayMode('single')" class="mode-btn text-[10px] font-bold uppercase tracking-wide px-3 py-1.5 rounded-lg transition-all">Single Verse</button>
+            <button data-mode="multi" onclick="setDisplayMode('multi')" class="mode-btn text-[10px] font-bold uppercase tracking-wide px-3 py-1.5 rounded-lg transition-all">Multi-Verse</button>
+            <button data-mode="navigate" onclick="setDisplayMode('navigate')" class="mode-btn text-[10px] font-bold uppercase tracking-wide px-3 py-1.5 rounded-lg transition-all">Verse-by-Verse</button>
+            <button data-mode="passage" onclick="setDisplayMode('passage')" class="mode-btn text-[10px] font-bold uppercase tracking-wide px-3 py-1.5 rounded-lg transition-all">Whole Passage</button>
+          </div>
+          <div id="navControls" class="hidden items-center gap-1.5">
+            <button onclick="navigateVerse(-1)" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all active:scale-95">◀ Prev Verse</button>
+            <button onclick="navigateVerse(1)" class="bg-gradient-to-r from-indigo-900 to-indigo-800 hover:from-indigo-800 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition-all active:scale-95">Next Verse ▶</button>
+          </div>
+        </div>
+
+        <div id="resultsPanel" class="space-y-2">
+          <p class="text-xs text-slate-400 text-center py-8">Search results will appear here. Click a verse to select the range, then "Send Live".</p>
+        </div>
+      </div>
+
+      <footer class="p-4 border-t border-amber-100 bg-white flex flex-col gap-3 shrink-0">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-2">
+            <div class="w-2.5 h-2.5 rounded-full bg-indigo-800 animate-pulse"></div>
+            <span class="text-xs font-bold text-slate-700">OBS Preview (local approximation):</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="addCurrentToFavorites()" class="text-[10px] font-bold uppercase tracking-wide text-amber-700 hover:text-amber-800 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-100">☆ Favorite</button>
+            <button onclick="addCurrentToQueue()" class="text-[10px] font-bold uppercase tracking-wide text-indigo-800 hover:text-indigo-900 bg-indigo-50 px-2.5 py-1.5 rounded-lg border border-indigo-100">+ Queue</button>
+            <button onclick="sendLive()" id="btnSendLive" class="bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-white px-4 py-1.5 rounded-xl text-xs font-bold shadow-md shadow-amber-600/20 active:scale-95 transition-all">Send Live</button>
+          </div>
+        </div>
+        <div id="operatorLiveMonitorScreen" class="w-full h-28 rounded-xl border border-slate-200 bg-slate-900 checkered-grid relative overflow-hidden flex flex-col justify-center items-center p-4 shadow-inner">
+          <p id="operatorLiveMonitorLabel" class="w-full text-center font-semibold pointer-events-none select-none"></p>
+        </div>
+      </footer>
+    </main>
+
+    <!-- Right sidebar: Style Inspector -->
+    <aside class="w-full md:w-80 bg-white flex flex-col shrink-0 h-full border-l border-amber-100">
+      <div class="p-4 border-b border-amber-100 bg-gradient-to-r from-[#FAF9F3] to-white flex items-center gap-1.5">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-indigo-800" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0019 16V8a1 1 0 00-1.6-.8l-5.334 4zM4.066 11.2a1 1 0 000 1.6l5.334 4A1 1 0 0011 16V8a1 1 0 00-1.6-.8l-5.334 4z"/></svg>
+        <span class="text-[11px] font-bold tracking-widest text-slate-500 uppercase">Style &amp; Layout</span>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-5 space-y-5">
+
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Screen Layout</label>
+          <select id="styleLayout" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer font-medium">
+            <option value="center" selected>Center Screen</option>
+            <option value="lowerThird">Lower Third</option>
+            <option value="fullscreen">Full Screen Scripture</option>
+            <option value="sidePanel">Side Panel</option>
+          </select>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Background Simulator</label>
+          <select id="simBackground" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer font-medium">
+            <option value="transparent" selected>Transparent (Checkerboard)</option>
+            <option value="dark">Solid Dark (Chroma Backup)</option>
+            <option value="green">Greenscreen (Chroma Key)</option>
+          </select>
+        </div>
+
+        <div class="h-px bg-amber-100"></div>
+
+        <div class="space-y-2">
+          <span class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Scripture Metadata</span>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <label class="flex items-center gap-1.5 font-medium text-slate-600"><input type="checkbox" id="metaBook" checked class="accent-indigo-800"> Book name</label>
+            <label class="flex items-center gap-1.5 font-medium text-slate-600"><input type="checkbox" id="metaChapter" checked class="accent-indigo-800"> Chapter #</label>
+            <label class="flex items-center gap-1.5 font-medium text-slate-600"><input type="checkbox" id="metaVerseNums" checked class="accent-indigo-800"> Verse #s</label>
+            <label class="flex items-center gap-1.5 font-medium text-slate-600"><input type="checkbox" id="metaTranslation" checked class="accent-indigo-800"> Translation</label>
+          </div>
+        </div>
+
+        <div class="h-px bg-amber-100"></div>
+
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Font Typography</label>
+          <select id="styleFont" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer font-medium">
+            <option value="Cormorant Garamond" selected>Cormorant Garamond (Manuscript Serif)</option>
+            <option value="EB Garamond">EB Garamond (Classic Print)</option>
+            <option value="Crimson Pro">Crimson Pro (Readable Serif)</option>
+            <option value="Cinzel">Cinzel (Cinematic Caps)</option>
+            <option value="Playfair Display">Playfair Display (Elegant Display)</option>
+            <option value="Inter">Inter (Clean Modern)</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Alignment</label>
+            <select id="styleAlign" class="w-full text-xs designer-input p-2 rounded-xl cursor-pointer">
+              <option value="center" selected>Center</option>
+              <option value="left">Left</option>
+              <option value="right">Right</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Font Weight</label>
+            <select id="styleWeight" class="w-full text-xs designer-input p-2 rounded-xl cursor-pointer">
+              <option value="400">Normal</option>
+              <option value="500">Medium</option>
+              <option value="600" selected>Semi-Bold</option>
+              <option value="700">Bold</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="space-y-3.5">
+          <div class="space-y-1">
+            <div class="flex justify-between text-[10px] font-extrabold text-slate-400 uppercase tracking-widest"><span>Font Size</span><span id="valFontSize" class="text-indigo-800">2.4rem</span></div>
+            <input type="range" id="styleFontSize" min="1" max="6" step="0.1" value="2.4" class="w-full">
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between text-[10px] font-extrabold text-slate-400 uppercase tracking-widest"><span>Shadow Intensity</span><span id="valShadow" class="text-indigo-800">40%</span></div>
+            <input type="range" id="styleShadow" min="0" max="100" step="5" value="40" class="w-full">
+          </div>
+          <div class="space-y-1">
+            <div class="flex justify-between text-[10px] font-extrabold text-slate-400 uppercase tracking-widest"><span>Glow Intensity</span><span id="valGlow" class="text-indigo-800">0px</span></div>
+            <input type="range" id="styleGlow" min="0" max="30" step="1" value="0" class="w-full">
+          </div>
+        </div>
+
+        <div class="h-px bg-amber-100"></div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="space-y-1">
+            <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Text</label>
+            <input type="color" id="styleTextColor" value="#ffffff" class="w-full h-8 rounded-lg border border-slate-200 cursor-pointer">
+          </div>
+          <div class="space-y-1">
+            <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Outline</label>
+            <input type="color" id="styleOutlineColor" value="#1e1b4b" class="w-full h-8 rounded-lg border border-slate-200 cursor-pointer">
+          </div>
+          <div class="space-y-1">
+            <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Glow</label>
+            <input type="color" id="styleGlowColor" value="#b8860b" class="w-full h-8 rounded-lg border border-slate-200 cursor-pointer">
+          </div>
+        </div>
+
+        <div class="h-px bg-amber-100"></div>
+
+        <div class="space-y-1.5">
+          <label class="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest block">Vertical Position</label>
+          <select id="styleVerticalAlign" class="w-full text-xs designer-input p-2.5 rounded-xl cursor-pointer">
+            <option value="center" selected>Center</option>
+            <option value="top">Upper Third</option>
+            <option value="bottom">Lower Third</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+  import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+  import {
+    getFirestore, doc, setDoc, getDoc, onSnapshot,
+    collection, addDoc, deleteDoc, query, orderBy, limit, serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+  import { parseReference, BIBLE_BOOKS } from "./bible-data/books.js";
+  import { TRANSLATIONS, listTranslations, getPassage } from "./bible-data/translations.js";
+
+  // ====================================================================
+  // CONFIG — reuses the same Firebase project as LyricFlow. ScriptureFlow
+  // uses its own APP_ID so its Firestore documents never collide with
+  // LyricFlow's, even though both apps can live in the same project.
+  // ====================================================================
+  const firebaseConfig = {
+    apiKey: "AIzaSyAwLMXSHV1eOxhx7Me3mRBDWpik1xOdQjg",
+    authDomain: "lyricflow-71921.firebaseapp.com",
+    projectId: "lyricflow-71921",
+    storageBucket: "lyricflow-71921.firebasestorage.app",
+    messagingSenderId: "1067824370446",
+    appId: "1:1067824370446:web:aed0499d0d71c34b3dbd5f"
+  };
+  const APP_ID = "scriptureflow-live";
+
+  const STATE_PATH = ['artifacts', APP_ID, 'public', 'data', 'scripture_state', 'current'];
+  const QUEUE_COLLECTION = ['artifacts', APP_ID, 'public', 'data', 'scripture_queue'];
+  const FAVORITES_COLLECTION = ['artifacts', APP_ID, 'public', 'data', 'scripture_favorites'];
+  const RECENT_COLLECTION = ['artifacts', APP_ID, 'public', 'data', 'scripture_recent'];
+  const RECENT_LIMIT = 20;
+
+  if (firebaseConfig.apiKey === 'REPLACE_ME') {
+    document.getElementById('configErrorScreen').classList.remove('hidden');
+    document.getElementById('configErrorMessage').textContent =
+      'This controller has placeholder Firebase config. Fill in firebaseConfig near the top of the script.';
+    throw new Error('Firebase not configured');
+  }
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const auth = getAuth(app);
+  const stateRef = doc(db, ...STATE_PATH);
+
+  let localVersion = 0;
+  let currentUid = null;
+
+  // ---- Connection strip ----
+  const connStrip = document.getElementById('connStrip');
+  const connStripText = document.getElementById('connStripText');
+  const connStripVersion = document.getElementById('connStripVersion');
+  function setConn(status, text) {
+    const colors = {
+      ok: ['bg-emerald-50', 'text-emerald-700', 'border-emerald-200'],
+      warn: ['bg-amber-50', 'text-amber-700', 'border-amber-200'],
+      err: ['bg-rose-50', 'text-rose-700', 'border-rose-200'],
+    }[status];
+    connStrip.className = `w-full px-4 py-1.5 text-[10px] font-bold flex items-center justify-between border-b shrink-0 ${colors.join(' ')}`;
+    connStripText.textContent = text;
+  }
+
+  signInAnonymously(auth).catch((e) => {
+    setConn('err', `Auth failed: ${e.code}`);
+  });
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      currentUid = user.uid;
+      setConn('ok', 'Connected · Authenticated');
+      initFirestoreListeners();
+    }
+  });
+
+  // ====================================================================
+  // Passage state model held locally until "Send Live" is pressed.
+  // ====================================================================
+  let draft = {
+    translation: 'KJV',
+    book: null,
+    chapter: null,
+    verseStart: null,
+    verseEnd: null,
+    verses: [],       // [{num, text}]
+    mode: 'single',    // single | multi | navigate | passage
+    navigateIndex: 0,  // index into verses[] for verse-by-verse mode
+  };
+
+  let selectedBibleResult = null; // Track selected Bible search result
+
+  // ---- Translation dropdown, populated from the registry ----
+  const translationSelect = document.getElementById('translationSelect');
+  for (const t of listTranslations()) {
+    const opt = document.createElement('option');
+    opt.value = t.code;
+    opt.textContent = `${t.code}${t.type === 'remote' ? ' 🔒' : ''}`;
+    opt.title = t.licensing;
+    translationSelect.appendChild(opt);
+  }
+  translationSelect.value = 'KJV';
+  translationSelect.addEventListener('change', () => { draft.translation = translationSelect.value; });
+
+  // ---- Local settings (API keys for remote translations) ----
+  const SETTINGS_KEY = 'scriptureflow_settings';
+  function getSettings() {
+    try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; }
+  }
+
+  // ---- Bible Search Functions (NEW) ----
+  function updateBibleTranslations() {
+    const language = document.getElementById('bibleLanguage').value;
+    const translationSelect = document.getElementById('bibleTranslation');
+    translationSelect.innerHTML = '';
+
+    if (language === 'english') {
+      const englishTranslations = [
+        { value: 'kjv', label: 'KJV' },
+        { value: 'niv', label: 'NIV' },
+        { value: 'nkjv', label: 'NKJV' },
+        { value: 'esv', label: 'ESV' },
+      ];
+      englishTranslations.forEach((t) => {
+        const opt = document.createElement('option');
+        opt.value = t.value;
+        opt.textContent = t.label;
+        translationSelect.appendChild(opt);
+      });
+    } else if (language === 'telugu') {
+      const opt = document.createElement('option');
+      opt.value = 'telugu-bible';
+      opt.textContent = 'Telugu Bible';
+      translationSelect.appendChild(opt);
+    }
+  }
+  window.updateBibleTranslations = updateBibleTranslations;
+  updateBibleTranslations();
+
+  async function searchBibleReference() {
+    const reference = document.getElementById('bibleReference').value.trim();
+    const language = document.getElementById('bibleLanguage').value;
+    const translation = document.getElementById('bibleTranslation').value;
+
+    if (!reference) {
+      document.getElementById('bibleSearchResults').innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Enter a Bible reference.</p>';
+      return;
+    }
+
+    document.getElementById('bibleSearchResults').innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Searching…</p>';
+    selectedBibleResult = null;
+    document.getElementById('bibleAddBtn').disabled = true;
+
+    try {
+      const ref = parseReference(reference);
+      if (!ref) {
+        throw new Error('Invalid Bible reference format. Try: John 3:16, Romans 8:28-39, etc.');
+      }
+
+      const passage = await getPassage(translation, ref, getSettings());
+      renderBibleResults(passage, ref);
+    } catch (error) {
+      document.getElementById('bibleSearchResults').innerHTML = 
+        `<p class="text-xs text-rose-500 text-center py-4">${error.message}</p>`;
+    }
+  }
+  window.searchBibleReference = searchBibleReference;
+
+  function renderBibleResults(passage, ref) {
+    const resultsEl = document.getElementById('bibleSearchResults');
+    resultsEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'text-xs font-extrabold text-indigo-900 px-1 py-2';
+    header.textContent = `${passage.reference} (${passage.translation})`;
+    resultsEl.appendChild(header);
+
+    for (const v of passage.verses) {
+      const verseEl = document.createElement('button');
+      verseEl.className = 'w-full text-left bg-white border border-amber-100 hover:border-indigo-300 hover:bg-indigo-50 rounded-lg p-2.5 transition-all active:scale-95';
+      verseEl.innerHTML = `
+        <span class="text-[10px] font-bold text-amber-700">${v.num}</span>
+        <span class="text-xs text-slate-700 ml-1">${v.text}</span>
+      `;
+      verseEl.onclick = () => selectBibleResult(ref, v, passage);
+      resultsEl.appendChild(verseEl);
+    }
+  }
+
+  function selectBibleResult(ref, verse, passage) {
+    selectedBibleResult = {
+      reference: passage.reference,
+      translation: passage.translation,
+      book: ref.book,
+      chapter: ref.chapter,
+      verseStart: ref.verseStart,
+      verseEnd: ref.verseEnd,
+      verses: passage.verses,
+    };
+    document.getElementById('bibleAddBtn').disabled = false;
+  }
+
+  async function addBibleToPresentation() {
+    if (!selectedBibleResult) return;
+
+    draft.translation = selectedBibleResult.translation;
+    draft.book = selectedBibleResult.book;
+    draft.chapter = selectedBibleResult.chapter;
+    draft.verseStart = selectedBibleResult.verseStart;
+    draft.verseEnd = selectedBibleResult.verseEnd;
+    draft.verses = selectedBibleResult.verses;
+    draft.navigateIndex = 0;
+
+    translationSelect.value = draft.translation;
+    searchInput.value = selectedBibleResult.reference;
+    renderResults({ 
+      reference: selectedBibleResult.reference, 
+      translation: selectedBibleResult.translation, 
+      verses: selectedBibleResult.verses 
+    });
+
+    // Switch to queue tab to show added passage
+    switchLibraryTab('queue');
+  }
+  window.addBibleToPresentation = addBibleToPresentation;
+
+  // ---- Mode buttons ----
+  function setDisplayMode(mode) {
+    draft.mode = mode;
+    document.querySelectorAll('.mode-btn').forEach((b) => {
+      const active = b.dataset.mode === mode;
+      b.classList.toggle('bg-indigo-900', active);
+      b.classList.toggle('text-white', active);
+      b.classList.toggle('text-slate-500', !active);
+    });
+    document.getElementById('navControls').classList.toggle('hidden', mode !== 'navigate');
+    if (mode === 'navigate') draft.navigateIndex = 0;
+    updatePreview();
+  }
+  window.setDisplayMode = setDisplayMode;
+  setDisplayMode('single');
+
+  // ---- Reference / keyword search ----
+  const searchInput = document.getElementById('searchInput');
+  const searchStatus = document.getElementById('searchStatus');
+  const resultsPanel = document.getElementById('resultsPanel');
+  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runSearch(); });
+
+  async function runSearch() {
+    const raw = searchInput.value.trim();
+    if (!raw) return;
+    searchStatus.textContent = 'Searching…';
+    resultsPanel.innerHTML = '';
+
+    const ref = parseReference(raw);
+    try {
+      if (ref) {
+        const passage = await getPassage(draft.translation, ref, getSettings());
+        draft.book = ref.book;
+        draft.chapter = ref.chapter;
+        draft.verseStart = ref.verseStart ?? passage.verses[0]?.num;
+        draft.verseEnd = ref.verseEnd ?? passage.verses[passage.verses.length - 1]?.num;
+        draft.verses = passage.verses;
+        draft.navigateIndex = 0;
+        renderResults(passage);
+        searchStatus.textContent = `${passage.verses.length} verse(s) loaded — ${passage.reference} (${passage.translation})`;
+      } else {
+        await runKeywordSearch(raw);
+      }
+    } catch (e) {
+      searchStatus.textContent = `⚠ ${e.message}`;
+      resultsPanel.innerHTML = `<p class="text-xs text-rose-500 text-center py-8">${e.message}</p>`;
+    }
+  }
+  window.runSearch = runSearch;
+
+  // Keyword / book search only works against locally-loaded text (KJV
+  // sample data), since remote translations aren't fetched in bulk for
+  // full-text search. This is called out in the status line so operators
+  // aren't surprised when searching "faith" under NIV returns nothing.
+  async function runKeywordSearch(term) {
+    if (draft.translation !== 'KJV') {
+      searchStatus.textContent = `Keyword search requires the local KJV data set. Switch translation to KJV to search by keyword, or type an exact reference (e.g. "${term.split(' ')[0]} 3:16").`;
+      return;
+    }
+    const res = await fetch('./bible-data/kjv-sample.json');
+    const data = await res.json();
+    const lowerTerm = term.toLowerCase();
+    const hits = [];
+    for (const book of Object.keys(data)) {
+      if (book === '_meta') continue;
+      for (const chapter of Object.keys(data[book])) {
+        for (const verse of Object.keys(data[book][chapter])) {
+          const text = data[book][chapter][verse];
+          if (text.toLowerCase().includes(lowerTerm)) {
+            hits.push({ book, chapter: Number(chapter), num: Number(verse), text });
+          }
+        }
+      }
+    }
+    if (hits.length === 0) {
+      searchStatus.textContent = `No matches for "${term}" in the loaded KJV sample data.`;
+      resultsPanel.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">No matches. The bundled KJV data is a curated sample — load a full KJV JSON export for complete keyword coverage.</p>`;
+      return;
+    }
+    searchStatus.textContent = `${hits.length} match(es) for "${term}"`;
+    resultsPanel.innerHTML = '';
+    for (const hit of hits) {
+      const row = document.createElement('button');
+      row.className = 'w-full text-left bg-white border border-amber-100 hover:border-indigo-300 rounded-xl p-3 transition-all';
+      row.innerHTML = `<span class="block text-[10px] font-bold text-indigo-800 uppercase tracking-wide">${hit.book} ${hit.chapter}:${hit.num}</span><span class="block text-xs text-slate-600 mt-1">${hit.text}</span>`;
+      row.onclick = () => selectSingleVerse(hit.book, hit.chapter, hit.num, hit.text);
+      resultsPanel.appendChild(row);
+    }
+  }
+
+  function selectSingleVerse(book, chapter, num, text) {
+    draft.book = book; draft.chapter = chapter;
+    draft.verseStart = num; draft.verseEnd = num;
+    draft.verses = [{ num, text }];
+    draft.navigateIndex = 0;
+    renderResults({ reference: `${book} ${chapter}:${num}`, translation: draft.translation, verses: draft.verses });
+  }
+
+  function renderResults(passage) {
+    resultsPanel.innerHTML = '';
+    const header = document.createElement('div');
+    header.className = 'flex items-center justify-between px-1';
+    header.innerHTML = `<span class="text-xs font-extrabold text-indigo-900">${passage.reference}</span><span class="text-[10px] font-bold text-slate-400 uppercase">${passage.translation}</span>`;
+    resultsPanel.appendChild(header);
+
+    for (const v of passage.verses) {
+      const row = document.createElement('div');
+      row.className = 'bg-white border border-amber-100 rounded-xl p-3';
+      row.innerHTML = `<span class="text-[10px] font-bold text-amber-700">${v.num}</span> <span class="text-sm text-slate-700">${v.text}</span>`;
+      resultsPanel.appendChild(row);
+    }
+    updatePreview();
+  }
+
+  // ---- Verse-by-verse navigation (Mode 3) ----
+  function navigateVerse(delta) {
+    if (draft.mode !== 'navigate' || draft.verses.length === 0) return;
+    draft.navigateIndex = Math.max(0, Math.min(draft.verses.length - 1, draft.navigateIndex + delta));
+    updatePreview();
+    if (isLive) sendLive(); // if already broadcasting, next/prev updates live instantly
+  }
+  window.navigateVerse = navigateVerse;
+
+  // ---- Style/layout collection ----
+  function collectStyles() {
+    return {
+      font: document.getElementById('styleFont').value,
+      align: document.getElementById('styleAlign').value,
+      weight: document.getElementById('styleWeight').value,
+      fontSize: document.getElementById('styleFontSize').value,
+      shadow: document.getElementById('styleShadow').value,
+      glow: document.getElementById('styleGlow').value,
+      textColor: document.getElementById('styleTextColor').value,
+      outlineColor: document.getElementById('styleOutlineColor').value,
+      glowColor: document.getElementById('styleGlowColor').value,
+      verticalAlign: document.getElementById('styleVerticalAlign').value,
+    };
+  }
+  function collectMetadata() {
+    return {
+      showBook: document.getElementById('metaBook').checked,
+      showChapter: document.getElementById('metaChapter').checked,
+      showVerseNumbers: document.getElementById('metaVerseNums').checked,
+      showTranslation: document.getElementById('metaTranslation').checked,
+    };
+  }
+
+  // Live-restyle: any style/layout/background/metadata change pushes
+  // instantly if a passage is already live, without needing "Send Live" again.
+  ['styleLayout','simBackground','styleFont','styleAlign','styleWeight','styleFontSize',
+   'styleShadow','styleGlow','styleTextColor','styleOutlineColor','styleGlowColor',
+   'styleVerticalAlign','metaBook','metaChapter','metaVerseNums','metaTranslation'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', () => {
+      syncSliderLabels();
+      updatePreview();
+      if (isLive) pushStyleUpdate();
+    });
+  });
+
+  function syncSliderLabels() {
+    document.getElementById('valFontSize').textContent = `${document.getElementById('styleFontSize').value}rem`;
+    document.getElementById('valShadow').textContent = `${document.getElementById('styleShadow').value}%`;
+    document.getElementById('valGlow').textContent = `${document.getElementById('styleGlow').value}px`;
+  }
+  syncSliderLabels();
+
+  // ---- Build the Firestore payload for the current draft ----
+  function buildPayload(blackout = false) {
+    let verses = draft.verses;
+    if (draft.mode === 'navigate' && verses.length > 0) {
+      verses = [verses[draft.navigateIndex]];
+    }
+    return {
+      version: ++localVersion,
+      translation: draft.translation,
+      book: draft.book,
+      chapter: draft.chapter,
+      verseStart: draft.mode === 'navigate' ? verses[0]?.num : draft.verseStart,
+      verseEnd: draft.mode === 'navigate' ? verses[0]?.num : draft.verseEnd,
+      mode: draft.mode,
+      verses,
+      metadata: collectMetadata(),
+      layout: document.getElementById('styleLayout').value,
+      backgroundMode: document.getElementById('simBackground').value,
+      styles: collectStyles(),
+      blackout,
+      updatedAt: serverTimestamp(),
+    };
+  }
+
+  let isLive = false;
+  async function sendLive() {
+    if (!draft.book || draft.verses.length === 0) {
+      searchStatus.textContent = 'Nothing selected to send. Search a reference first.';
+      return;
+    }
+    const payload = buildPayload(false);
+    await setDoc(stateRef, payload, { merge: false });
+    isLive = true;
+    addToRecent();
+    document.getElementById('activeRefHeader').textContent = 'LIVE ON OUTPUT';
+    document.getElementById('activeRefTitle').textContent = referenceLabel();
+    document.getElementById('sealBadge').textContent = String(draft.chapter);
+  }
+  window.sendLive = sendLive;
+
+  async function pushStyleUpdate() {
+    // Re-send the same passage content with fresh style/layout/metadata,
+    // bumping version so the output page's dedupe logic still re-renders.
+    const payload = buildPayload(false);
+    await setDoc(stateRef, payload, { merge: false });
+  }
+
+  async function clearLiveOutput() {
+    const payload = buildPayload(true);
+    await setDoc(stateRef, payload, { merge: false });
+    isLive = false;
+    document.getElementById('activeRefHeader').textContent = 'BLACKOUT';
+    document.getElementById('activeRefTitle').textContent = 'Output is blank';
+  }
+  window.clearLiveOutput = clearLiveOutput;
+
+  function referenceLabel() {
+    if (!draft.book) return '';
+    if (draft.mode === 'navigate') {
+      const v = draft.verses[draft.navigateIndex];
+      return `${draft.book} ${draft.chapter}:${v?.num ?? ''}`;
+    }
+    if (draft.verseStart == null) return `${draft.book} ${draft.chapter}`;
+    return `${draft.book} ${draft.chapter}:${draft.verseStart}${draft.verseEnd && draft.verseEnd !== draft.verseStart ? '–' + draft.verseEnd : ''}`;
+  }
+
+  // ---- Local OBS preview approximation ----
+  function updatePreview() {
+    const label = document.getElementById('operatorLiveMonitorLabel');
+    const styles = collectStyles();
+    label.style.fontFamily = `"${styles.font}", serif`;
+    label.style.fontWeight = styles.weight;
+    label.style.fontSize = `${Math.min(1.4, styles.fontSize / 3)}rem`;
+    label.style.color = styles.textColor;
+    label.style.textAlign = styles.align;
+    label.style.textShadow = styles.glow > 0 ? `0 0 ${styles.glow}px ${styles.glowColor}` : 'none';
+
+    let text = '';
+    if (draft.mode === 'navigate' && draft.verses.length) {
+      const v = draft.verses[draft.navigateIndex];
+      text = `${v.num}. ${v.text}`;
+    } else if (draft.verses.length) {
+      text = draft.verses.map((v) => `${v.num}. ${v.text}`).join(' ');
+    }
+    label.textContent = text || '— nothing selected —';
+  }
+
+  // ====================================================================
+  // Favorites / Recent / Queue — public collections (any operator on the
+  // team sees the same board), following the same shared-Firestore model
+  // LyricFlow uses for its song library.
+  // ====================================================================
+  function switchLibraryTab(tab) {
+    document.querySelectorAll('.lib-tab').forEach((b) => {
+      const active = b.dataset.tab === tab;
+      b.classList.toggle('text-indigo-900', active);
+      b.classList.toggle('border-indigo-800', active);
+      b.classList.toggle('text-slate-400', !active);
+      b.classList.toggle('border-transparent', !active);
+    });
+    document.querySelectorAll('.lib-panel').forEach((p) => p.classList.add('hidden'));
+    document.getElementById(`lib${tab.charAt(0).toUpperCase() + tab.slice(1)}`).classList.remove('hidden');
+  }
+  window.switchLibraryTab = switchLibraryTab;
+
+  function libraryCard(entry, { onSend, onRemove }) {
+    const card = document.createElement('div');
+    card.className = 'bg-[#FAF9F3] border border-amber-100 rounded-xl p-2.5 flex items-center justify-between gap-2';
+    card.innerHTML = `
+      <button class="text-left flex-1 min-w-0">
+        <span class="block text-xs font-bold text-indigo-900 truncate">${entry.reference}</span>
+        <span class="block text-[10px] text-slate-400">${entry.translation || 'KJV'}</span>
+      </button>
+      <div class="flex items-center gap-1 shrink-0">
+        <button class="text-[10px] font-bold text-amber-700 hover:text-amber-800 px-1.5">Load</button>
+        ${onRemove ? '<button class="text-[10px] font-bold text-slate-300 hover:text-rose-500 px-1.5">✕</button>' : ''}
+      </div>`;
+    card.querySelectorAll('button')[0].onclick = onSend;
+    card.querySelectorAll('button')[1].onclick = onSend;
+    if (onRemove) card.querySelectorAll('button')[2].onclick = onRemove;
+    return card;
+  }
+
+  async function loadDraftFromEntry(entry) {
+    draft.translation = entry.translation || 'KJV';
+    translationSelect.value = draft.translation;
+    const ref = { book: entry.book, chapter: entry.chapter, verseStart: entry.verseStart, verseEnd: entry.verseEnd };
+    try {
+      const passage = await getPassage(draft.translation, ref, getSettings());
+      draft.book = entry.book; draft.chapter = entry.chapter;
+      draft.verseStart = entry.verseStart; draft.verseEnd = entry.verseEnd;
+      draft.verses = passage.verses;
+      draft.navigateIndex = 0;
+      renderResults(passage);
+      searchInput.value = entry.reference;
+    } catch (e) {
+      searchStatus.textContent = `⚠ ${e.message}`;
+    }
+  }
+
+  async function addCurrentToFavorites() {
+    if (!draft.book) return;
+    await addDoc(collection(db, ...FAVORITES_COLLECTION), {
+      reference: referenceLabel(), book: draft.book, chapter: draft.chapter,
+      verseStart: draft.verseStart, verseEnd: draft.verseEnd, translation: draft.translation,
+      createdAt: serverTimestamp(),
+    });
+  }
+  window.addCurrentToFavorites = addCurrentToFavorites;
+
+  async function addCurrentToQueue() {
+    if (!draft.book) return;
+    await addDoc(collection(db, ...QUEUE_COLLECTION), {
+      reference: referenceLabel(), book: draft.book, chapter: draft.chapter,
+      verseStart: draft.verseStart, verseEnd: draft.verseEnd, translation: draft.translation,
+      createdAt: serverTimestamp(),
+    });
+  }
+  window.addCurrentToQueue = addCurrentToQueue;
+
+  async function addToRecent() {
+    await addDoc(collection(db, ...RECENT_COLLECTION), {
+      reference: referenceLabel(), book: draft.book, chapter: draft.chapter,
+      verseStart: draft.verseStart, verseEnd: draft.verseEnd, translation: draft.translation,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  function initFirestoreListeners() {
+    onSnapshot(collection(db, ...QUEUE_COLLECTION), (snap) => {
+      const el = document.getElementById('libQueue');
+      el.innerHTML = '';
+      if (snap.empty) { el.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Queue is empty. Use "+ Queue" to add the current passage.</p>'; return; }
+      snap.forEach((d) => {
+        const entry = d.data();
+        el.appendChild(libraryCard(entry, {
+          onSend: () => loadDraftFromEntry(entry),
+          onRemove: () => deleteDoc(doc(db, ...QUEUE_COLLECTION, d.id)),
+        }));
+      });
+    });
+
+    onSnapshot(collection(db, ...FAVORITES_COLLECTION), (snap) => {
+      const el = document.getElementById('libFavorites');
+      el.innerHTML = '';
+      if (snap.empty) { el.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">No favorites yet. Use "☆ Favorite" to bookmark a passage.</p>'; return; }
+      snap.forEach((d) => {
+        const entry = d.data();
+        el.appendChild(libraryCard(entry, {
+          onSend: () => loadDraftFromEntry(entry),
+          onRemove: () => deleteDoc(doc(db, ...FAVORITES_COLLECTION, d.id)),
+        }));
+      });
+    });
+
+    const recentQuery = query(collection(db, ...RECENT_COLLECTION), orderBy('createdAt', 'desc'), limit(RECENT_LIMIT));
+    onSnapshot(recentQuery, (snap) => {
+      const el = document.getElementById('libRecent');
+      el.innerHTML = '';
+      if (snap.empty) { el.innerHTML = '<p class="text-xs text-slate-400 text-center py-6">Nothing sent live yet this session.</p>'; return; }
+      snap.forEach((d) => {
+        const entry = d.data();
+        el.appendChild(libraryCard(entry, { onSend: () => loadDraftFromEntry(entry) }));
+      });
+    });
+  }
+</script>
+</body>
+</html>
